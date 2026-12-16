@@ -3,7 +3,7 @@
 A native macOS menu-bar and Dock app that shows Claude Code usage and what it would cost at API rates
 (formerly ClaudeMon; the first launch moves ClaudeMon's history and settings over):
 
-- **Plan limits**: the 5-hour session limit and the weekly limits, with % used and remaining and reset times. These are the same numbers claude.ai and `/usage` show.
+- **Plan limits**: the 5-hour session limit (Ultra has none) and the weekly limits, with % used and remaining and reset times. These are the same numbers claude.ai and `/usage` show.
 - **Token consumption**: today (per hour), this week (per day), the billing month (per day) and all history (per month; scrolls sideways past twelve months). Shown as text totals (input / output / cache write / cache read) and as stacked charts by model family.
 - **Per-project totals, kept permanently**: each project is the directory a Claude Code session was started in, so unrelated folders with the same name stay apart. History outlives Claude Code's transcript cleanup; months older than the detail window are kept as weekly totals per model and project.
 - **Cost**: what the same usage would have cost at Anthropic API list prices, compared with the flat plan price. Includes a projection for the whole billing month.
@@ -37,12 +37,13 @@ Turn on **Settings → Launch at login** to have it start with macOS.
 | Data | Source |
 |---|---|
 | Tokens, models, projects | Claude Code transcripts in `~/.claude/projects/**/*.jsonl` (or `$CLAUDE_CONFIG_DIR`), read incrementally |
-| Plan limits, plan tier | `GET https://api.anthropic.com/api/oauth/usage`, using the OAuth login Claude Code keeps in the Keychain (`Claude Code-credentials`) |
+| Plan name and tier | The account profile in `~/.claude.json`, or the Keychain login if the profile is missing or belongs to another account |
+| Plan limits | `GET https://api.anthropic.com/api/oauth/usage`, using the OAuth login Claude Code keeps in the Keychain (`Claude Code-credentials`) |
 | API prices | `~/Library/Application Support/AI Billing Meter/pricing.json`, which you can edit (defaults are list prices as of 2026-10-06) |
 
 Things to know:
 
-- **There is no daily quota.** Max plans limit a rolling 5-hour session and a 7-day window. "Today" shows token totals; the limits section shows the session and weekly windows.
+- **There is no daily quota.** Max limits a rolling 5-hour session and a 7-day window; Ultra only the 7-day window, so the menu bar shows one percentage. "Today" shows token totals; the limits section shows the session and weekly windows.
 - **Duplicate transcript lines are merged.** Claude Code writes several lines per API response. Later lines can carry larger `output_tokens`, so entries are keyed on `message.id + requestId` and merged with the maximum of each field.
 - **History is kept.** Claude Code deletes old transcripts (30 days by default). AI Billing Meter caches every call it has seen in `usage-cache.json`, so a billing month stays complete.
 - **Limits include everything; tokens only include Claude Code.** claude.ai chat, Cowork and other devices count toward plan limits but leave no local transcript.
@@ -52,7 +53,7 @@ Things to know:
 ## Settings
 
 - Billing day of month
-- Plan price (0 = list price of the detected plan: Pro $20, Max 5x $100, Max 20x $200)
+- Plan price (0 = list price of the detected plan: Pro $20, Max 5x $100, Ultra (formerly Max 20x) $200)
 - Week start (plan's weekly reset, Monday or Sunday)
 - Plan-limit refresh interval
 - What the menu bar shows: limits, tokens today, cost today, or the icon only

@@ -32,6 +32,12 @@ public struct PlanStatus: Hashable, Sendable {
         self.fetchedAt = fetchedAt
     }
 
+    /// The limits summarized in the menu bar: session, then weekly for all models. Either can be
+    /// absent; Ultra has no session limit.
+    public var headlineLimits: [PlanLimit] {
+        [limits.first { $0.group == "session" }, limits.first { $0.id.hasPrefix("weekly_all") }].compactMap { $0 }
+    }
+
     /// Start of the plan's current weekly window, derived from the weekly reset time.
     public var weeklyWindowStart: Date? {
         limits.first { $0.group == "weekly" && $0.id.hasPrefix("weekly_all") }?.resetsAt
@@ -39,19 +45,23 @@ public struct PlanStatus: Hashable, Sendable {
     }
 }
 
-/// The subscription, as recorded in Claude Code's stored login.
+/// The subscription, as recorded in Claude Code's account profile or stored login.
 public struct Plan: Hashable, Sendable {
     public var subscriptionType: String?
     public var rateLimitTier: String?
+    /// The plan's marketing name, when Claude Code has recorded it ("Ultra").
+    public var name: String?
 
-    public init(subscriptionType: String?, rateLimitTier: String?) {
+    public init(subscriptionType: String?, rateLimitTier: String?, name: String? = nil) {
         self.subscriptionType = subscriptionType
         self.rateLimitTier = rateLimitTier
+        self.name = name
     }
 
     public var displayName: String {
+        if let name, !name.isEmpty { return name }
         let tier = rateLimitTier ?? ""
-        if tier.contains("max_20x") { return "Max 20x" }
+        if tier.contains("max_20x") { return "Ultra" } // formerly sold as Max 20x
         if tier.contains("max_5x") { return "Max 5x" }
         switch subscriptionType {
         case "max": return "Max"
@@ -104,6 +114,8 @@ public enum PlanUsageClient {
         var accessToken: String
         var expiresAt: Date?
         var plan: Plan
+        var accountID: String?
+        var organizationID: String?
     }
 
     /// Reads the item through `/usr/bin/security`, the tool Claude Code itself uses to write it.
@@ -117,7 +129,39 @@ public enum PlanUsageClient {
         guard let data = runSecurity(["find-generic-password", "-s", keychainService, "-w"]) else {
             throw PlanUsageError.noCredentials
         }
-        return try parseCredentials(data)
+        var creds = try parseCredentials(data)
+        if let profile = try? Data(contentsOf: accountProfileURL),
+           let plan = parseAccountPlan(profile, matching: creds) {
+            creds.plan = plan
+        }
+        return creds
+    }
+
+    /// Claude Code's global state file, which holds the signed-in account's profile.
+    static var accountProfileURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude.json")
+    }
+
+    /// The plan in Claude Code's account profile, or nil if there is none or it belongs to a
+    /// different account than `creds`.
+    ///
+    /// Preferred over the plan stored with the login: after a plan change Claude Code updates
+    /// the profile, but token refreshes can keep writing the old plan back to the Keychain.
+    static func parseAccountPlan(_ data: Data, matching creds: Credentials) -> Plan? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let account = root["oauthAccount"] as? [String: Any] else { return nil }
+        func differs(_ id: String?, _ key: String) -> Bool {
+            guard let id, let other = account[key] as? String else { return false }
+            return id != other
+        }
+        if differs(creds.accountID, "accountUuid") || differs(creds.organizationID, "organizationUuid") { return nil }
+        // A seat's own tier, when set, applies instead of the organization's.
+        guard let tier = account["userRateLimitTier"] as? String
+                ?? account["organizationRateLimitTier"] as? String else { return nil }
+        let type = (account["organizationType"] as? String)
+            .map { $0.hasPrefix("claude_") ? String($0.dropFirst("claude_".count)) : $0 }
+        return Plan(subscriptionType: type ?? creds.plan.subscriptionType, rateLimitTier: tier,
+                    name: account["planDisplayName"] as? String)
     }
 
     static func parseCredentials(_ data: Data) throws -> Credentials {
@@ -128,7 +172,9 @@ public enum PlanUsageClient {
         let expires = (oauth["expiresAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
         return Credentials(accessToken: token, expiresAt: expires,
                            plan: Plan(subscriptionType: oauth["subscriptionType"] as? String,
-                                      rateLimitTier: oauth["rateLimitTier"] as? String))
+                                      rateLimitTier: oauth["rateLimitTier"] as? String),
+                           accountID: oauth["accountUuid"] as? String,
+                           organizationID: oauth["organizationUuid"] as? String)
     }
 
     /// Runs `/usr/bin/security` and returns its standard output, or nil if it fails or takes
@@ -216,7 +262,7 @@ public enum PlanUsageClient {
         }
     }
 
-    /// Reads only the plan from the stored login, without a network call.
+    /// Reads only the plan of the stored login, without a network call.
     public static func storedPlan() -> Plan? {
         try? readCredentials().plan
     }

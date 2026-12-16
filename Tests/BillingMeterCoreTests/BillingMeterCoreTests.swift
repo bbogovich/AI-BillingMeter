@@ -146,10 +146,17 @@ private func entry(_ s: String) -> UsageEntry? {
         """
         let s = try PlanUsageClient.parse(Data(json.utf8), plan: Plan(subscriptionType: "max", rateLimitTier: "default_claude_max_5x"), fetchedAt: .now)
         #expect(s.limits.map(\.title) == ["Session (5 h)", "Weekly · all models", "Weekly · Fable"])
+        #expect(s.headlineLimits.map(\.percentUsed) == [4, 2])
         #expect(s.limits[0].resetsAt != nil)
         #expect(s.plan.displayName == "Max 5x" && s.plan.listMonthlyPrice == 100)
         let start = try #require(s.weeklyWindowStart)
         #expect(abs(start.timeIntervalSince(s.limits[1].resetsAt!) + 7 * 86_400) < 1)
+    }
+
+    @Test func headlineLimitsWithoutASessionLimit() throws {
+        let json = #"{"five_hour":null,"limits":[{"kind":"weekly_all","group":"weekly","percent":7},{"kind":"weekly_scoped","group":"weekly","percent":3}]}"#
+        let s = try PlanUsageClient.parse(Data(json.utf8), plan: Plan(subscriptionType: "max", rateLimitTier: "default_claude_max_20x"), fetchedAt: .now)
+        #expect(s.headlineLimits.map(\.percentUsed) == [7])
     }
 
     @Test func fallsBackToLegacyFields() throws {
@@ -166,6 +173,21 @@ private func entry(_ s: String) -> UsageEntry? {
         #expect(c.expiresAt == Date(timeIntervalSince1970: 1_790_000_000))
         #expect(c.plan.displayName == "Max 5x")
         #expect(throws: PlanUsageError.self) { try PlanUsageClient.parseCredentials(Data(#"{"other":{}}"#.utf8)) }
+    }
+
+    @Test func accountProfileOverridesStalePlanInLogin() throws {
+        let login = #"{"claudeAiOauth":{"accessToken":"tok","subscriptionType":"max","rateLimitTier":"default_claude_max_5x","accountUuid":"a1","organizationUuid":"o1"}}"#
+        let creds = try PlanUsageClient.parseCredentials(Data(login.utf8))
+        func profile(org: String, name: String) -> Data {
+            Data(#"{"oauthAccount":{"accountUuid":"a1","organizationUuid":"\#(org)","organizationType":"claude_max","organizationRateLimitTier":"default_claude_max_20x","userRateLimitTier":null,"planDisplayName":\#(name)}}"#.utf8)
+        }
+        let plan = try #require(PlanUsageClient.parseAccountPlan(profile(org: "o1", name: #""Ultra""#), matching: creds))
+        #expect(plan.displayName == "Ultra" && plan.listMonthlyPrice == 200 && plan.subscriptionType == "max")
+        // Without a recorded name, the tier still identifies the plan.
+        #expect(PlanUsageClient.parseAccountPlan(profile(org: "o1", name: "null"), matching: creds)?.displayName == "Ultra")
+        // Another account's profile, or none, leaves the login's plan in use.
+        #expect(PlanUsageClient.parseAccountPlan(profile(org: "o2", name: #""Ultra""#), matching: creds) == nil)
+        #expect(PlanUsageClient.parseAccountPlan(Data("{}".utf8), matching: creds) == nil)
     }
 }
 

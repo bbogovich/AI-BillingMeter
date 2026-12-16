@@ -204,14 +204,11 @@ final class AppModel {
         builder.billingComparison(entries: entries, summaries: summaries, now: now, planPrice: effectivePlanPrice)
     }
 
-    var sessionLimit: PlanLimit? { planStatus?.limits.first { $0.group == "session" } }
-    var weeklyLimit: PlanLimit? { planStatus?.limits.first { $0.id.hasPrefix("weekly_all") } }
-
     var menuBarText: String {
         switch menuBarStyle {
         case .limits:
-            if let s = sessionLimit, let w = weeklyLimit {
-                return "\(Format.percent(s.percentUsed)) · \(Format.percent(w.percentUsed))"
+            if let limits = planStatus?.headlineLimits, !limits.isEmpty {
+                return limits.map { Format.percent($0.percentUsed) }.joined(separator: " · ")
             }
             return Format.tokens(report(.today).totals.total)
         case .tokensToday: return Format.tokens(report(.today).totals.total)
